@@ -173,6 +173,11 @@ async function reconnect(attempt = 0) {
 
 async function connectBle(userGesture) {
   try {
+    if (navigator.bluetooth.getAvailability && !(await navigator.bluetooth.getAvailability())) {
+      $("connect").classList.remove("hidden"); pill("warn", "Bluetooth desligado");
+      msg("O <b>Bluetooth do iPhone está desligado</b>. Ligue na Central de Controle (no modo avião ele desliga junto) e toque em Conectar.");
+      return;
+    }
     if (!dev && navigator.bluetooth.getDevices) {
       const known = await navigator.bluetooth.getDevices();
       dev = known[0] || null;
@@ -187,7 +192,8 @@ async function connectBle(userGesture) {
     dev = null;
     $("connect").classList.remove("hidden");
     pill("warn", "desconectado");
-    if (userGesture) msg(`Não achei a central. Confira se o <b>Fire Stick está ligado</b> e se você está perto dele. <br><small>${e.message || e}</small>`);
+    if (userGesture) msg(`Não achei a central. Confira se o <b>Bluetooth do iPhone</b> está ligado, se o <b>Fire Stick está ligado</b> e se você está perto dele.` +
+      `<br><br><b>Detalhe:</b> ${(e && e.name) || "erro"} — ${(e && e.message) || e}`);
   }
 }
 
