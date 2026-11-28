@@ -59,7 +59,7 @@ footer{text-align:center;color:var(--sub);font-size:13px;margin-top:6px}
 
   <section id="bats" class="card bats hidden"><h2>Por bateria</h2><div id="list"></div></section>
   <footer id="foot"></footer>
-  <footer class="sub" style="opacity:.6">painel v3</footer>
+  <footer class="sub" style="opacity:.6">painel v4</footer>
 </main>
 <script>
 "use strict";
@@ -132,7 +132,8 @@ function pill(kind, text) { const p = $("pill"); p.className = "pill " + (kind |
 function msg(html) { $("msg").innerHTML = html; $("msg").classList.toggle("hidden", !html); }
 
 // ---------- Bluetooth (Bluefy / WebBLE) ----------
-let dev = null, ch = null, busy = false, pollT = null;
+let dev = null, ch = null, busy = false, pollT = null, step = "", fromKnown = false;
+const errText = e => e == null ? "?" : (e.name || e.message) ? `${e.name || "erro"}: ${e.message || ""}` : (typeof e === "object" ? JSON.stringify(e) : String(e));
 
 async function readNow() {
   if (!ch || busy) return;
@@ -144,9 +145,13 @@ async function readNow() {
 
 async function openGatt() {
   pill("", "conectando…");
+  step = "conectar (gatt.connect)";
   const server = await dev.gatt.connect();
+  step = "achar o serviço";
   const svc = await server.getPrimaryService(SVC);
+  step = "achar a característica";
   ch = await svc.getCharacteristic(ST);
+  step = "ler os dados";
   await readNow();
   try {
     ch.addEventListener("characteristicvaluechanged", e => {
@@ -179,22 +184,37 @@ async function connectBle(userGesture) {
       msg("O <b>Bluetooth do iPhone está desligado</b>. Ligue na Central de Controle (no modo avião ele desliga junto) e toque em Conectar.");
       return;
     }
+    fromKnown = false;
     if (!dev && navigator.bluetooth.getDevices) {
+      step = "aparelhos lembrados (getDevices)";
       const known = await navigator.bluetooth.getDevices();
-      dev = known[0] || null;
+      dev = known[0] || null; fromKnown = !!dev;
     }
     if (!dev) {
       if (!userGesture) throw new Error("precisa tocar");
+      step = "procurar (requestDevice)";
       dev = await navigator.bluetooth.requestDevice({ filters: [{ services: [SVC] }] });
     }
     dev.addEventListener("gattserverdisconnected", () => reconnect());
     await openGatt();
   } catch (e) {
+    // aparelho lembrado falhou: tenta uma busca nova uma vez
+    if (fromKnown && userGesture) {
+      const first = `${step} → ${errText(e)}`;
+      dev = null; fromKnown = false;
+      try {
+        step = "procurar de novo (requestDevice)";
+        dev = await navigator.bluetooth.requestDevice({ filters: [{ services: [SVC] }] });
+        dev.addEventListener("gattserverdisconnected", () => reconnect());
+        await openGatt();
+        return;
+      } catch (e2) { e = { name: "duas tentativas", message: `${first} | ${step} → ${errText(e2)}` }; }
+    }
     dev = null;
     $("connect").classList.remove("hidden");
     pill("warn", "desconectado");
     if (userGesture) msg(`Não achei a central. Confira se o <b>Bluetooth do iPhone</b> está ligado, se o <b>Fire Stick está ligado</b> e se você está perto dele.` +
-      `<br><br><b>Detalhe:</b> ${(e && e.name) || "erro"} — ${(e && e.message) || e}`);
+      `<br><br><b>Passo:</b> ${step}<br><b>Detalhe:</b> ${errText(e)}`);
   }
 }
 
