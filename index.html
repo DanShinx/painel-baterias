@@ -59,7 +59,7 @@ footer{text-align:center;color:var(--sub);font-size:13px;margin-top:6px}
 
   <section id="bats" class="card bats hidden"><h2>Por bateria</h2><div id="list"></div></section>
   <footer id="foot"></footer>
-  <footer class="sub" style="opacity:.6">painel v11 · <span id="timing"></span></footer>
+  <footer class="sub" style="opacity:.6">painel v12 · <span id="timing"></span></footer>
 </main>
 <script>
 "use strict";
@@ -79,22 +79,46 @@ const cls = s => s < 0 ? "off" : s < 20 ? "lo" : s < 40 ? "md" : "hi";
 const color = s => getComputedStyle(document.documentElement).getPropertyValue(
   s < 20 ? "--red" : s < 40 ? "--amber" : "--green");
 function dur(h) {
-  if (h > 99) return "mais de 99 h";
-  const m = Math.round(h * 60);
-  return m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min` : `${m} min`;
+  if (h < 1) return Math.max(1, Math.round(h * 60)) + " min";
+  if (h < 10) { const m = Math.round(h * 60); return `${Math.floor(m / 60)} h${m % 60 ? " " + String(m % 60).padStart(2, "0") + " min" : ""}`; }
+  if (h < 48) return Math.round(h) + " h";
+  if (h > 24 * 30) return "mais de 30 dias";
+  const d = Math.floor(h / 24), r = Math.round(h - d * 24);
+  return r === 24 ? `${d + 1} dias` : `${d} dias${r ? " e " + r + " h" : ""}`;
 }
+// "hoje 22h", "amanhã 08h", "qua 04h" (so ate 7 dias)
+function whenStr(h) {
+  if (!(h <= 24 * 7)) return "";
+  const t = new Date(Date.now() + h * 3600e3), now = new Date();
+  const days = Math.round((new Date(t.getFullYear(), t.getMonth(), t.getDate()) - new Date(now.getFullYear(), now.getMonth(), now.getDate())) / 864e5);
+  const d = days === 0 ? "hoje" : days === 1 ? "amanhã" : t.toLocaleDateString("pt-BR", { weekday: "short" }).replace(".", "");
+  return `${d} ${String(t.getHours()).padStart(2, "0")}h`;
+}
+// Usa a MEDIA da ultima hora (vinda do Fire Stick) e nao o consumo do instante,
+// senao a geladeira ligando/desligando faz a previsao pular de 30 h para "+99 h".
 function estimate(k) {
-  if (!(k.cap > 0) || Math.abs(k.a) < 1) return "Em repouso";
-  return k.a > 0 ? "Cheio em " + dur((k.cap - k.rem) / k.a) : "Dura " + dur(k.rem / -k.a);
+  if (!(k.cap > 0)) return { main: "", detail: "" };
+  if (k.a > 1) {                                       // carregando agora (sol, alternador, tomada)
+    const a = Number.isFinite(k.m10) && k.m10 > 1 ? k.m10 : k.a;
+    const h = (k.cap - k.rem) / a, w = whenStr(h);
+    return { main: "Cheio em " + dur(h), detail: (w ? "por volta de " + w + " · " : "") + "carregando " + num(a) + " A" };
+  }
+  const avg = Number.isFinite(k.m60) ? { a: k.m60, label: "média da última hora" }
+            : Number.isFinite(k.m10) ? { a: k.m10, label: "média dos últimos 10 min" }
+            : { a: k.a, label: "consumo de agora" };
+  if (avg.a >= 0.5) return { main: "Carga cobrindo o consumo", detail: avg.label + ": entrou mais do que saiu" };
+  if (avg.a > -0.5) return { main: "Consumo quase zero", detail: avg.label + ": " + num(-avg.a) + " A" };
+  const h = k.rem / -avg.a, w = whenStr(h);
+  return { main: "Dura " + dur(h), detail: (w ? "até " + w + " · " : "") + avg.label + " " + num(-avg.a) + " A" };
 }
 
 // Bluetooth (JSON compacto) e Wi-Fi (JSON do servidor) viram o mesmo formato
 function normalize(d) {
-  if ("t" in d) return { t: d.t, online: d.o, soc: d.s, a: d.a, w: d.w, rem: d.r, cap: d.c, paused: !!d.p,
+  if ("t" in d) return { t: d.t, online: d.o, soc: d.s, a: d.a, w: d.w, rem: d.r, cap: d.c, paused: !!d.p, m10: d.m10, m60: d.m60,
     bats: d.b.map(x => ({ code: x[0], soc: x[1], v: x[2], a: x[3] })) };
   const k = d.bank;
   return { t: d.updated, online: k.online, soc: k.soc, a: k.currentA, w: k.powerW, rem: k.remainingAh, cap: k.capacityAh,
-    paused: !!k.paused, bats: d.batteries.map(x => ({ code: x.code, soc: x.soc, v: x.voltageV, a: x.currentA })) };
+    paused: !!k.paused, m10: k.avg10A, m60: k.avg60A, bats: d.batteries.map(x => ({ code: x.code, soc: x.soc, v: x.voltageV, a: x.currentA })) };
 }
 
 function render(k, fromSaved) {
@@ -111,8 +135,9 @@ function render(k, fromSaved) {
     $("amps").textContent = amps(k.a);
     $("amps").className = "cur " + (k.a > 0.5 ? "hi" : "");
     $("watts").textContent = Math.round(Math.abs(k.w)) + " W " + (k.a > 0.5 ? "entrando" : k.a < -0.5 ? "saindo" : "");
-    $("est").textContent = estimate(k);
-    $("ah").textContent = k.cap > 0 ? `${Math.round(k.rem)} de ${Math.round(k.cap)} Ah` : "";
+    const e = estimate(k);
+    $("est").textContent = e.main;
+    $("ah").textContent = [e.detail, k.cap > 0 ? `${Math.round(k.rem)} de ${Math.round(k.cap)} Ah` : ""].filter(Boolean).join(" · ");
   }
   $("list").innerHTML = k.bats.map(b => {
     const on = b.soc >= 0;
