@@ -59,10 +59,13 @@ footer{text-align:center;color:var(--sub);font-size:13px;margin-top:6px}
 
   <section id="bats" class="card bats hidden"><h2>Por bateria</h2><div id="list"></div></section>
   <footer id="foot"></footer>
-  <footer class="sub" style="opacity:.6">painel v8</footer>
+  <footer class="sub" style="opacity:.6">painel v9 · <span id="timing"></span></footer>
 </main>
 <script>
 "use strict";
+const T0 = performance.now(); const marks = {};
+const mark = k => { if (!(k in marks)) { marks[k] = performance.now() - T0; showMarks(); } };
+function showMarks() { const el = document.getElementById("timing"); if (el) el.textContent = Object.entries(marks).map(([k, v]) => `${k} ${(v / 1000).toFixed(1).replace(".", ",")}s`).join(" · "); }
 const SVC = "8f1c0001-6d2a-4b7e-9c55-3a1d2e4f5b60";
 const ST  = "8f1c0002-6d2a-4b7e-9c55-3a1d2e4f5b60";
 const $ = id => document.getElementById(id);
@@ -94,8 +97,9 @@ function normalize(d) {
     paused: !!k.paused, bats: d.batteries.map(x => ({ code: x.code, soc: x.soc, v: x.voltageV, a: x.currentA })) };
 }
 
-function render(k) {
-  last = k; lastAt = Date.now();
+function render(k, fromSaved) {
+  last = k; lastAt = fromSaved ? (k.t || Date.now()) : Date.now();
+  if (!fromSaved) { mark("dados"); try { localStorage.setItem("ultimaLeitura", JSON.stringify(k)); } catch (_) {} }
   $("paused").classList.toggle("hidden", !k.paused);
   $("bank").classList.toggle("hidden", k.online === 0);
   $("bats").classList.remove("hidden");
@@ -123,6 +127,7 @@ function tick() {
   const age = Math.round((Date.now() - (last.t || lastAt)) / 1000);
   const hora = new Date(last.t || lastAt).toLocaleTimeString("pt-BR");
   const via = mode === "ble" ? "Bluetooth" : "Wi-Fi";
+  if (!ch && mode === "ble" && last.saved) { $("foot").textContent = `última leitura guardada às ${hora} — conectando…`; pill("warn", "conectando…"); return; }
   $("foot").textContent = age > 20 ? `última leitura às ${hora} (há ${age} s)` : `${via} · atualizado às ${hora}`;
   pill(age > 20 ? "warn" : last.online === 4 ? "ok" : "warn", age > 20 ? via + " · parado" : `${via} · ${last.online}/4`);
 }
@@ -147,12 +152,13 @@ async function openGatt() {
   pill("", "conectando…");
   step = "conectar (gatt.connect)";
   const server = await dev.gatt.connect();
+  mark("conectou");
   step = "achar o serviço";
   const svc = await server.getPrimaryService(SVC);
   step = "achar a característica";
   ch = await svc.getCharacteristic(ST);
   step = "ler os dados";
-  await readNow();
+  const first = readNow();
   try {
     ch.addEventListener("characteristicvaluechanged", e => {
       const txt = dec.decode(e.target.value);
@@ -161,6 +167,7 @@ async function openGatt() {
     });
     await ch.startNotifications();
   } catch (e) { /* sem notificacoes: fica so na leitura periodica */ }
+  await first;
   clearInterval(pollT);
   pollT = setInterval(() => { if (Date.now() - lastAt > 6000) readNow(); }, 3000);   // seguranca se as notificacoes pararem
   localStorage.setItem("bleOk", "1");
@@ -179,6 +186,7 @@ async function reconnect(attempt = 0) {
 
 async function connectBle(userGesture) {
   try {
+    mark("bluetooth");
     if (navigator.bluetooth.getAvailability && !(await navigator.bluetooth.getAvailability())) {
       $("connect").classList.remove("hidden"); pill("warn", "Bluetooth desligado");
       msg("O <b>Bluetooth do iPhone está desligado</b>. Ligue na Central de Controle (no modo avião ele desliga junto) e toque em Conectar.");
@@ -189,11 +197,13 @@ async function connectBle(userGesture) {
       step = "aparelhos lembrados (getDevices)";
       const known = await navigator.bluetooth.getDevices();
       dev = known[0] || null; fromKnown = !!dev;
+      if (dev) mark("aparelho");
     }
     if (!dev) {
       // o Bluefy costuma aceitar abrir a busca sem toque; se recusar, aparece o botao Conectar
       step = "procurar (requestDevice)";
       dev = await navigator.bluetooth.requestDevice({ filters: [{ services: [SVC] }] });
+      mark("aparelho");
     }
     dev.ongattserverdisconnected = () => reconnect();   // um so aviso, mesmo reconectando varias vezes
     await openGatt();
@@ -235,6 +245,10 @@ async function pollWifi() {
     render(normalize(await r.json()));
   } catch (e) { pill("warn", "sem Wi-Fi do motorhome"); }
 }
+
+// mostra na hora a ultima leitura guardada (os numeros ao vivo chegam pelo Bluetooth em seguida)
+try { const sv = JSON.parse(localStorage.getItem("ultimaLeitura") || "null"); if (sv) { sv.saved = true; render(sv, true); } } catch (_) {}
+mark("página");
 
 // ---------- início ----------
 // guarda a pagina para abrir sem internet (so funciona em https; no Fire Stick nao precisa)
