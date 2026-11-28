@@ -59,7 +59,7 @@ footer{text-align:center;color:var(--sub);font-size:13px;margin-top:6px}
 
   <section id="bats" class="card bats hidden"><h2>Por bateria</h2><div id="list"></div></section>
   <footer id="foot"></footer>
-  <footer class="sub" style="opacity:.6">painel v9 · <span id="timing"></span></footer>
+  <footer class="sub" style="opacity:.6">painel v10 · <span id="timing"></span></footer>
 </main>
 <script>
 "use strict";
@@ -136,58 +136,61 @@ setInterval(tick, 1000);
 function pill(kind, text) { const p = $("pill"); p.className = "pill " + (kind || ""); p.textContent = text; }
 function msg(html) { $("msg").innerHTML = html; $("msg").classList.toggle("hidden", !html); }
 
-// ---------- Bluetooth (Bluefy / WebBLE) ----------
-let dev = null, ch = null, busy = false, pollT = null, step = "", fromKnown = false;
+// ---------- Bluetooth (beacio no Safari / Bluefy) ----------
+let dev = null, ch = null, busy = false, step = "", fromKnown = false, connecting = false, pickerAt = 0;
 const errText = e => e == null ? "?" : (e.name || e.message) ? `${e.name || "erro"}: ${e.message || ""}` : (typeof e === "object" ? JSON.stringify(e) : String(e));
+// nenhuma etapa pode ficar esperando para sempre (aba "acordada" com a conexao morta)
+const withTimeout = (p, ms, what) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error("sem resposta: " + what)), ms))]);
 
 async function readNow() {
   if (!ch || busy) return;
   busy = true;
-  try { render(normalize(JSON.parse(dec.decode(await ch.readValue())))); }
-  catch (e) { /* proxima tentativa */ }
+  try { render(normalize(JSON.parse(dec.decode(await withTimeout(ch.readValue(), 5000, "ler"))))); }
+  catch (e) { /* o vigia reconecta se continuar sem dados */ }
   finally { busy = false; }
+}
+
+function dropLink() {
+  ch = null; busy = false;
+  try { if (dev && dev.gatt && dev.gatt.connected) dev.gatt.disconnect(); } catch (_) {}
 }
 
 async function openGatt() {
   pill("", "conectando…");
   step = "conectar (gatt.connect)";
-  const server = await dev.gatt.connect();
+  const server = await withTimeout(dev.gatt.connect(), 12000, "conectar");
   mark("conectou");
   step = "achar o serviço";
-  const svc = await server.getPrimaryService(SVC);
+  const svc = await withTimeout(server.getPrimaryService(SVC), 8000, "serviço");
   step = "achar a característica";
-  ch = await svc.getCharacteristic(ST);
+  const c = await withTimeout(svc.getCharacteristic(ST), 8000, "característica");
+  ch = c;
   step = "ler os dados";
+  c.addEventListener("characteristicvaluechanged", e => {
+    if (ch !== c) return;                                // aviso de uma conexao antiga
+    const txt = dec.decode(e.target.value);
+    if (txt === "1") readNow();                          // nao coube na notificacao: le o valor inteiro
+    else try { render(normalize(JSON.parse(txt))); } catch (_) { readNow(); }
+  });
   const first = readNow();
-  try {
-    ch.addEventListener("characteristicvaluechanged", e => {
-      const txt = dec.decode(e.target.value);
-      if (txt === "1") readNow();                         // nao coube na notificacao: le o valor inteiro
-      else try { render(normalize(JSON.parse(txt))); } catch (_) { readNow(); }
-    });
-    await ch.startNotifications();
-  } catch (e) { /* sem notificacoes: fica so na leitura periodica */ }
+  try { await withTimeout(c.startNotifications(), 8000, "assinar"); } catch (e) { /* sem notificacoes: o vigia le de tempos em tempos */ }
   await first;
-  clearInterval(pollT);
-  pollT = setInterval(() => { if (Date.now() - lastAt > 6000) readNow(); }, 3000);   // seguranca se as notificacoes pararem
-  localStorage.setItem("bleOk", "1");
   $("connect").classList.add("hidden"); msg("");
 }
 
-async function reconnect(attempt = 0) {
-  ch = null;
-  if (!dev) return;
-  try { await openGatt(); }
-  catch (e) {
-    pill("warn", "reconectando…");
-    setTimeout(() => reconnect(attempt + 1), Math.min(15000, 2000 * (attempt + 1)));
-  }
+async function pick(userGesture) {
+  // sem toque, so abre a lista de busca uma vez por minuto (evita a lista pulando sem parar)
+  if (!userGesture && Date.now() - pickerAt < 60000) throw new Error("toque em Conectar");
+  pickerAt = Date.now();
+  const d = await navigator.bluetooth.requestDevice({ filters: [{ services: [SVC] }] });
+  mark("aparelho");
+  return d;
 }
 
 async function connectBle(userGesture) {
   try {
     mark("bluetooth");
-    if (navigator.bluetooth.getAvailability && !(await navigator.bluetooth.getAvailability())) {
+    if (navigator.bluetooth.getAvailability && !(await withTimeout(navigator.bluetooth.getAvailability(), 4000, "bluetooth"))) {
       $("connect").classList.remove("hidden"); pill("warn", "Bluetooth desligado");
       msg("O <b>Bluetooth do iPhone está desligado</b>. Ligue na Central de Controle (no modo avião ele desliga junto) e toque em Conectar.");
       return;
@@ -195,32 +198,27 @@ async function connectBle(userGesture) {
     fromKnown = false;
     if (!dev && navigator.bluetooth.getDevices) {
       step = "aparelhos lembrados (getDevices)";
-      const known = await navigator.bluetooth.getDevices();
+      const known = await withTimeout(navigator.bluetooth.getDevices(), 4000, "aparelhos lembrados");
       dev = known[0] || null; fromKnown = !!dev;
       if (dev) mark("aparelho");
     }
-    if (!dev) {
-      // o Bluefy costuma aceitar abrir a busca sem toque; se recusar, aparece o botao Conectar
-      step = "procurar (requestDevice)";
-      dev = await navigator.bluetooth.requestDevice({ filters: [{ services: [SVC] }] });
-      mark("aparelho");
-    }
-    dev.ongattserverdisconnected = () => reconnect();   // um so aviso, mesmo reconectando varias vezes
+    if (!dev) { step = "procurar (requestDevice)"; dev = await pick(userGesture); }
+    dev.ongattserverdisconnected = () => { ch = null; busy = false; ensureLive(); };
     await openGatt();
   } catch (e) {
     // aparelho lembrado falhou: tenta uma busca nova uma vez
     if (fromKnown) {
       const first = `${step} → ${errText(e)}`;
-      dev = null; fromKnown = false;
+      dropLink(); dev = null; fromKnown = false;
       try {
         step = "procurar de novo (requestDevice)";
-        dev = await navigator.bluetooth.requestDevice({ filters: [{ services: [SVC] }] });
-        dev.ongattserverdisconnected = () => reconnect();   // um so aviso, mesmo reconectando varias vezes
+        dev = await pick(userGesture);
+        dev.ongattserverdisconnected = () => { ch = null; busy = false; ensureLive(); };
         await openGatt();
         return;
       } catch (e2) { e = { name: "duas tentativas", message: `${first} | ${step} → ${errText(e2)}` }; }
     }
-    dev = null;
+    dropLink(); dev = null;
     $("connect").classList.remove("hidden");
     pill("warn", "desconectado");
     if (userGesture) msg(`Não achei a central. Confira se o <b>Bluetooth do iPhone</b> está ligado, se o <b>Fire Stick está ligado</b> e se você está perto dele.` +
@@ -228,15 +226,25 @@ async function connectBle(userGesture) {
   }
 }
 
-// ao voltar para o Bluefy (ou abrir pelo icone), reconecta sozinho
-let autoBusy = false;
-async function autoConnect() {
-  if (mode !== "ble" || ch || autoBusy || document.hidden) return;
-  autoBusy = true;
-  try { await connectBle(false); } finally { autoBusy = false; }
+// VIGIA: ao abrir, ao voltar para a aba e a cada 4 s. Se passar de 10 s sem dados novos,
+// tenta ler; se continuar parado, derruba a conexao morta e conecta de novo (sem precisar atualizar a pagina).
+async function ensureLive(userGesture) {
+  if (mode !== "ble" || connecting || document.hidden) return;
+  if (userGesture !== true && ch && Date.now() - lastAt < 10000) return;
+  connecting = true;
+  try {
+    if (userGesture !== true && ch && Date.now() - lastAt < 30000) {   // parado ha pouco: tenta ler antes; ha muito: reconecta direto
+      readNow();
+      await new Promise(r => setTimeout(r, 1500));
+      if (Date.now() - lastAt < 10000) return;
+    }
+    dropLink();
+    await connectBle(userGesture === true);
+  } finally { connecting = false; }
 }
-document.addEventListener("visibilitychange", autoConnect);
-window.addEventListener("pageshow", autoConnect);
+document.addEventListener("visibilitychange", () => ensureLive());
+window.addEventListener("pageshow", () => ensureLive());
+window.addEventListener("focus", () => ensureLive());
 
 // ---------- Wi-Fi (página servida pelo próprio Fire Stick) ----------
 async function pollWifi() {
@@ -256,10 +264,11 @@ if ("serviceWorker" in navigator && location.protocol === "https:") navigator.se
 const forceWifi = new URLSearchParams(location.search).has("wifi");   // ?wifi forca o modo Wi-Fi
 if (navigator.bluetooth && !forceWifi) {
   mode = "ble";
-  $("connect").addEventListener("click", () => connectBle(true));
+  $("connect").addEventListener("click", () => ensureLive(true));
   $("connect").classList.remove("hidden");
   pill("", "Bluetooth");
-  autoConnect();                                       // conecta sozinho ao abrir
+  ensureLive();                                        // conecta sozinho ao abrir
+  setInterval(() => ensureLive(), 4000);               // vigia
 } else if (location.protocol === "http:") {
   mode = "wifi";
   pollWifi(); setInterval(pollWifi, 3000);

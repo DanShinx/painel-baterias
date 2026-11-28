@@ -1,6 +1,6 @@
 // Abre NA HORA com a copia guardada no aparelho e busca a versao nova em segundo plano
 // (vale na proxima abertura). Sem copia guardada (primeira vez), usa a internet.
-const CACHE = "baterias-v9";
+const CACHE = "baterias-v10";
 const FILES = ["./", "./index.html", "./icon-180.png", "./manifest.webmanifest"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES))); self.skipWaiting(); });
 self.addEventListener("activate", e => e.waitUntil(
