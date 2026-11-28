@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Baterias">
+<meta name="theme-color" content="#0d1420">
+<title>Baterias</title>
+<style>
+:root{--bg:#f2f2f7;--card:#fff;--txt:#18181b;--sub:#5b5b66;--track:#dcdce3;--green:#1b7137;--amber:#8f5400;--red:#b32532;--btn:#1b7137}
+@media (prefers-color-scheme:dark){:root{--bg:#0d1420;--card:#182234;--txt:#f2f4f7;--sub:#9aa7b4;--track:#2a3548;--green:#4fd67a;--amber:#ffc24b;--red:#ff6961;--btn:#2b8a46}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--txt);font:16px/1.35 -apple-system,BlinkMacSystemFont,"SF Pro Text",Roboto,sans-serif;
+     padding:calc(env(safe-area-inset-top) + 14px) 16px calc(env(safe-area-inset-bottom) + 20px)}
+main{max-width:480px;margin:0 auto}
+header{display:flex;align-items:center;gap:8px;margin-bottom:14px}
+h1{font-size:22px;margin:0;font-weight:700}
+.pill{margin-left:auto;font-size:13px;font-weight:600;padding:5px 10px;border-radius:999px;background:var(--card);color:var(--sub);white-space:nowrap}
+.pill.ok{color:var(--green)}.pill.warn{color:var(--amber)}
+.card{background:var(--card);border-radius:18px;padding:18px;margin-bottom:12px}
+.big{font-size:64px;font-weight:800;letter-spacing:-1px;font-variant-numeric:tabular-nums;line-height:1}
+.bar{height:8px;border-radius:4px;background:var(--track);margin:12px 0 14px;overflow:hidden}
+.bar i{display:block;height:100%;border-radius:4px;transition:width .6s}
+.row{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+.cur{font-size:24px;font-weight:700;font-variant-numeric:tabular-nums}
+.sub{color:var(--sub);font-size:14px}
+.est{font-size:17px;font-weight:600;margin-top:6px}
+.bats h2{font-size:14px;color:var(--sub);margin:0 0 8px;font-weight:600}
+.b{display:grid;grid-template-columns:1fr 56px 64px 64px;gap:6px;align-items:center;padding:9px 0;border-top:1px solid var(--track);font-variant-numeric:tabular-nums}
+.b:first-of-type{border-top:0}
+.b .c{font-weight:600}.b .p{font-weight:700;text-align:right}.b .a,.b .v{text-align:right;color:var(--sub);font-size:15px}
+.hi{color:var(--green)}.md{color:var(--amber)}.lo{color:var(--red)}.off{color:var(--sub)}
+button{width:100%;border:0;border-radius:14px;padding:15px;font-size:17px;font-weight:600;background:var(--btn);color:#fff;margin:4px 0 12px}
+button:disabled{opacity:.6}
+.msg{font-size:15px;color:var(--sub);text-align:center;padding:8px 6px}
+.msg b{color:var(--txt)}
+.paused{background:#3a2f12;color:#f1c04a;border-radius:14px;padding:12px 14px;margin-bottom:12px;font-size:15px}
+footer{text-align:center;color:var(--sub);font-size:13px;margin-top:6px}
+.hidden{display:none}
+</style>
+</head>
+<body>
+<main>
+  <header><h1>&#128267; Baterias</h1><span id="pill" class="pill">…</span></header>
+
+  <button id="connect" class="hidden">Conectar por Bluetooth</button>
+  <div id="msg" class="msg hidden"></div>
+  <div id="paused" class="paused hidden">&#9208; Pausado — baterias liberadas para ligar direto no PC.</div>
+
+  <section id="bank" class="card hidden">
+    <div class="big" id="soc">—</div>
+    <div class="bar"><i id="fill"></i></div>
+    <div class="row"><span class="cur" id="amps">—</span><span class="sub" id="watts"></span></div>
+    <div class="est" id="est"></div>
+    <div class="sub" id="ah"></div>
+  </section>
+
+  <section id="bats" class="card bats hidden"><h2>Por bateria</h2><div id="list"></div></section>
+  <footer id="foot"></footer>
+</main>
+<script>
+"use strict";
+const SVC = "8f1c0001-6d2a-4b7e-9c55-3a1d2e4f5b60";
+const ST  = "8f1c0002-6d2a-4b7e-9c55-3a1d2e4f5b60";
+const $ = id => document.getElementById(id);
+const dec = new TextDecoder();
+let mode = null, last = null, lastAt = 0;
+
+// ---------- formatos ----------
+const num = (x, d = 1) => Number(x).toFixed(d).replace(".", ",");
+const amps = a => (Math.abs(a) < 0.05 ? "" : a > 0 ? "+" : "−") + num(Math.abs(a)) + " A";
+const cls = s => s < 0 ? "off" : s < 20 ? "lo" : s < 40 ? "md" : "hi";
+const color = s => getComputedStyle(document.documentElement).getPropertyValue(
+  s < 20 ? "--red" : s < 40 ? "--amber" : "--green");
+function dur(h) {
+  if (h > 99) return "mais de 99 h";
+  const m = Math.round(h * 60);
+  return m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min` : `${m} min`;
+}
+function estimate(k) {
+  if (!(k.cap > 0) || Math.abs(k.a) < 1) return "Em repouso";
+  return k.a > 0 ? "Cheio em " + dur((k.cap - k.rem) / k.a) : "Dura " + dur(k.rem / -k.a);
+}
+
+// Bluetooth (JSON compacto) e Wi-Fi (JSON do servidor) viram o mesmo formato
+function normalize(d) {
+  if ("t" in d) return { t: d.t, online: d.o, soc: d.s, a: d.a, w: d.w, rem: d.r, cap: d.c, paused: !!d.p,
+    bats: d.b.map(x => ({ code: x[0], soc: x[1], v: x[2], a: x[3] })) };
+  const k = d.bank;
+  return { t: d.updated, online: k.online, soc: k.soc, a: k.currentA, w: k.powerW, rem: k.remainingAh, cap: k.capacityAh,
+    paused: !!k.paused, bats: d.batteries.map(x => ({ code: x.code, soc: x.soc, v: x.voltageV, a: x.currentA })) };
+}
+
+function render(k) {
+  last = k; lastAt = Date.now();
+  $("paused").classList.toggle("hidden", !k.paused);
+  $("bank").classList.toggle("hidden", k.online === 0);
+  $("bats").classList.remove("hidden");
+  if (k.online > 0) {
+    $("soc").textContent = k.soc + "%";
+    $("soc").className = "big " + cls(k.soc);
+    $("fill").style.width = Math.max(0, Math.min(100, k.soc)) + "%";
+    $("fill").style.background = color(k.soc);
+    $("amps").textContent = amps(k.a);
+    $("amps").className = "cur " + (k.a > 0.5 ? "hi" : "");
+    $("watts").textContent = Math.round(Math.abs(k.w)) + " W " + (k.a > 0.5 ? "entrando" : k.a < -0.5 ? "saindo" : "");
+    $("est").textContent = estimate(k);
+    $("ah").textContent = k.cap > 0 ? `${Math.round(k.rem)} de ${Math.round(k.cap)} Ah` : "";
+  }
+  $("list").innerHTML = k.bats.map(b => {
+    const on = b.soc >= 0;
+    return `<div class="b"><span class="c">${b.code}</span><span class="p ${cls(b.soc)}">${on ? b.soc + "%" : "—"}</span>` +
+      `<span class="a">${on ? amps(b.a) : ""}</span><span class="v">${on ? num(b.v, 2) + " V" : "sem leitura"}</span></div>`;
+  }).join("");
+  tick();
+}
+
+function tick() {
+  if (!last) return;
+  const age = Math.round((Date.now() - (last.t || lastAt)) / 1000);
+  const hora = new Date(last.t || lastAt).toLocaleTimeString("pt-BR");
+  const via = mode === "ble" ? "Bluetooth" : "Wi-Fi";
+  $("foot").textContent = age > 20 ? `última leitura às ${hora} (há ${age} s)` : `${via} · atualizado às ${hora}`;
+  pill(age > 20 ? "warn" : last.online === 4 ? "ok" : "warn", age > 20 ? via + " · parado" : `${via} · ${last.online}/4`);
+}
+setInterval(tick, 1000);
+
+function pill(kind, text) { const p = $("pill"); p.className = "pill " + (kind || ""); p.textContent = text; }
+function msg(html) { $("msg").innerHTML = html; $("msg").classList.toggle("hidden", !html); }
+
+// ---------- Bluetooth (Bluefy / WebBLE) ----------
+let dev = null, ch = null, busy = false, pollT = null;
+
+async function readNow() {
+  if (!ch || busy) return;
+  busy = true;
+  try { render(normalize(JSON.parse(dec.decode(await ch.readValue())))); }
+  catch (e) { /* proxima tentativa */ }
+  finally { busy = false; }
+}
+
+async function openGatt() {
+  pill("", "conectando…");
+  const server = await dev.gatt.connect();
+  const svc = await server.getPrimaryService(SVC);
+  ch = await svc.getCharacteristic(ST);
+  await readNow();
+  try {
+    ch.addEventListener("characteristicvaluechanged", e => {
+      const txt = dec.decode(e.target.value);
+      if (txt === "1") readNow();                         // nao coube na notificacao: le o valor inteiro
+      else try { render(normalize(JSON.parse(txt))); } catch (_) { readNow(); }
+    });
+    await ch.startNotifications();
+  } catch (e) { /* sem notificacoes: fica so na leitura periodica */ }
+  clearInterval(pollT);
+  pollT = setInterval(() => { if (Date.now() - lastAt > 6000) readNow(); }, 3000);   // seguranca se as notificacoes pararem
+  localStorage.setItem("bleOk", "1");
+  $("connect").classList.add("hidden"); msg("");
+}
+
+async function reconnect(attempt = 0) {
+  ch = null;
+  if (!dev) return;
+  try { await openGatt(); }
+  catch (e) {
+    pill("warn", "reconectando…");
+    setTimeout(() => reconnect(attempt + 1), Math.min(15000, 2000 * (attempt + 1)));
+  }
+}
+
+async function connectBle(userGesture) {
+  try {
+    if (!dev && navigator.bluetooth.getDevices) {
+      const known = await navigator.bluetooth.getDevices();
+      dev = known[0] || null;
+    }
+    if (!dev) {
+      if (!userGesture) throw new Error("precisa tocar");
+      dev = await navigator.bluetooth.requestDevice({ filters: [{ services: [SVC] }] });
+    }
+    dev.addEventListener("gattserverdisconnected", () => reconnect());
+    await openGatt();
+  } catch (e) {
+    dev = null;
+    $("connect").classList.remove("hidden");
+    pill("warn", "desconectado");
+    if (userGesture) msg(`Não achei a central. Confira se o <b>Fire Stick está ligado</b> e se você está perto dele. <br><small>${e.message || e}</small>`);
+  }
+}
+
+// ---------- Wi-Fi (página servida pelo próprio Fire Stick) ----------
+async function pollWifi() {
+  try {
+    const r = await fetch("baterias.json", { cache: "no-store" });
+    render(normalize(await r.json()));
+  } catch (e) { pill("warn", "sem Wi-Fi do motorhome"); }
+}
+
+// ---------- início ----------
+const forceWifi = new URLSearchParams(location.search).has("wifi");   // ?wifi forca o modo Wi-Fi
+if (navigator.bluetooth && !forceWifi) {
+  mode = "ble";
+  $("connect").addEventListener("click", () => connectBle(true));
+  $("connect").classList.remove("hidden");
+  pill("", "Bluetooth");
+  connectBle(false);                                   // tenta sozinho se o aparelho ja foi autorizado antes
+} else if (location.protocol === "http:") {
+  mode = "wifi";
+  pollWifi(); setInterval(pollWifi, 3000);
+} else {
+  pill("warn", "sem Bluetooth aqui");
+  msg(`O Safari do iPhone não acessa Bluetooth.<br>Abra esta página no app <b>Bluefy</b> (grátis na App Store) para ler o Fire Stick direto, sem rede.<br><br>` +
+      `No Wi-Fi do motorhome: <a href="http://192.168.1.119:8080/app">rede do roteador</a> · <a href="http://192.168.49.1:8080/app">rede reserva do Fire Stick</a>`);
+}
+</script>
+</body>
+</html>
