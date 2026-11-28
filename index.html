@@ -59,7 +59,7 @@ footer{text-align:center;color:var(--sub);font-size:13px;margin-top:6px}
 
   <section id="bats" class="card bats hidden"><h2>Por bateria</h2><div id="list"></div></section>
   <footer id="foot"></footer>
-  <footer class="sub" style="opacity:.6">painel v4</footer>
+  <footer class="sub" style="opacity:.6">painel v5</footer>
 </main>
 <script>
 "use strict";
@@ -191,21 +191,21 @@ async function connectBle(userGesture) {
       dev = known[0] || null; fromKnown = !!dev;
     }
     if (!dev) {
-      if (!userGesture) throw new Error("precisa tocar");
+      // o Bluefy costuma aceitar abrir a busca sem toque; se recusar, aparece o botao Conectar
       step = "procurar (requestDevice)";
       dev = await navigator.bluetooth.requestDevice({ filters: [{ services: [SVC] }] });
     }
-    dev.addEventListener("gattserverdisconnected", () => reconnect());
+    dev.ongattserverdisconnected = () => reconnect();   // um so aviso, mesmo reconectando varias vezes
     await openGatt();
   } catch (e) {
     // aparelho lembrado falhou: tenta uma busca nova uma vez
-    if (fromKnown && userGesture) {
+    if (fromKnown) {
       const first = `${step} → ${errText(e)}`;
       dev = null; fromKnown = false;
       try {
         step = "procurar de novo (requestDevice)";
         dev = await navigator.bluetooth.requestDevice({ filters: [{ services: [SVC] }] });
-        dev.addEventListener("gattserverdisconnected", () => reconnect());
+        dev.ongattserverdisconnected = () => reconnect();   // um so aviso, mesmo reconectando varias vezes
         await openGatt();
         return;
       } catch (e2) { e = { name: "duas tentativas", message: `${first} | ${step} → ${errText(e2)}` }; }
@@ -217,6 +217,16 @@ async function connectBle(userGesture) {
       `<br><br><b>Passo:</b> ${step}<br><b>Detalhe:</b> ${errText(e)}`);
   }
 }
+
+// ao voltar para o Bluefy (ou abrir pelo icone), reconecta sozinho
+let autoBusy = false;
+async function autoConnect() {
+  if (mode !== "ble" || ch || autoBusy || document.hidden) return;
+  autoBusy = true;
+  try { await connectBle(false); } finally { autoBusy = false; }
+}
+document.addEventListener("visibilitychange", autoConnect);
+window.addEventListener("pageshow", autoConnect);
 
 // ---------- Wi-Fi (página servida pelo próprio Fire Stick) ----------
 async function pollWifi() {
@@ -235,7 +245,7 @@ if (navigator.bluetooth && !forceWifi) {
   $("connect").addEventListener("click", () => connectBle(true));
   $("connect").classList.remove("hidden");
   pill("", "Bluetooth");
-  connectBle(false);                                   // tenta sozinho se o aparelho ja foi autorizado antes
+  autoConnect();                                       // conecta sozinho ao abrir
 } else if (location.protocol === "http:") {
   mode = "wifi";
   pollWifi(); setInterval(pollWifi, 3000);
