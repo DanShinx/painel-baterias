@@ -200,6 +200,8 @@ async function pollWifi() {
 }
 
 // ---------- início ----------
+// guarda a pagina para abrir sem internet (so funciona em https; no Fire Stick nao precisa)
+if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
 const forceWifi = new URLSearchParams(location.search).has("wifi");   // ?wifi forca o modo Wi-Fi
 if (navigator.bluetooth && !forceWifi) {
   mode = "ble";
