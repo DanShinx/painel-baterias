@@ -59,7 +59,7 @@ footer{text-align:center;color:var(--sub);font-size:13px;margin-top:6px}
 
   <section id="bats" class="card bats hidden"><h2>Por bateria</h2><div id="list"></div></section>
   <footer id="foot"></footer>
-  <footer class="sub" style="opacity:.6">painel v12 · <span id="timing"></span></footer>
+  <footer class="sub" style="opacity:.6">painel v13 · <span id="timing"></span></footer>
 </main>
 <script>
 "use strict";
@@ -122,6 +122,9 @@ function normalize(d) {
 }
 
 function render(k, fromSaved) {
+  // a leitura chega ao vivo (no maximo 3 s): usa a hora DESTE aparelho. O relogio do Fire Stick
+  // pode estar errado (sem internet ele nao acerta a hora depois de religar).
+  if (!fromSaved) k.t = Date.now();
   last = k; lastAt = fromSaved ? (k.t || Date.now()) : Date.now();
   if (!fromSaved) { mark("dados"); try { localStorage.setItem("ultimaLeitura", JSON.stringify(k)); } catch (_) {} }
   $("paused").classList.toggle("hidden", !k.paused);
