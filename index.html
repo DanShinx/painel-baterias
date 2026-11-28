@@ -59,6 +59,7 @@ footer{text-align:center;color:var(--sub);font-size:13px;margin-top:6px}
 
   <section id="bats" class="card bats hidden"><h2>Por bateria</h2><div id="list"></div></section>
   <footer id="foot"></footer>
+  <footer class="sub" style="opacity:.6">painel v3</footer>
 </main>
 <script>
 "use strict";
@@ -207,7 +208,7 @@ async function pollWifi() {
 
 // ---------- início ----------
 // guarda a pagina para abrir sem internet (so funciona em https; no Fire Stick nao precisa)
-if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
+if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).catch(() => {});
 const forceWifi = new URLSearchParams(location.search).has("wifi");   // ?wifi forca o modo Wi-Fi
 if (navigator.bluetooth && !forceWifi) {
   mode = "ble";
