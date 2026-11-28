@@ -59,7 +59,7 @@ footer{text-align:center;color:var(--sub);font-size:13px;margin-top:6px}
 
   <section id="bats" class="card bats hidden"><h2>Por bateria</h2><div id="list"></div></section>
   <footer id="foot"></footer>
-  <footer class="sub" style="opacity:.6">painel v10 · <span id="timing"></span></footer>
+  <footer class="sub" style="opacity:.6">painel v11 · <span id="timing"></span></footer>
 </main>
 <script>
 "use strict";
@@ -262,25 +262,39 @@ mark("página");
 // guarda a pagina para abrir sem internet (so funciona em https; no Fire Stick nao precisa)
 if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).catch(() => {});
 const forceWifi = new URLSearchParams(location.search).has("wifi");   // ?wifi forca o modo Wi-Fi
-if (navigator.bluetooth && !forceWifi) {
-  mode = "ble";
+function startBle() {
+  if (mode === "ble") return;
+  mode = "ble"; mark("extensão"); msg("");
   $("connect").addEventListener("click", () => ensureLive(true));
   $("connect").classList.remove("hidden");
   pill("", "Bluetooth");
   ensureLive();                                        // conecta sozinho ao abrir
   setInterval(() => ensureLive(), 4000);               // vigia
-} else if (location.protocol === "http:") {
+}
+function noBluetoothHelp() {
+  pill("warn", "sem Bluetooth aqui");
+  if (navigator.standalone || matchMedia("(display-mode: standalone)").matches)
+    msg(`Este ícone abriu como <b>App Web</b>, e aí o iPhone não liga a extensão de Bluetooth (beacio).<br><br>` +
+        `Apague este ícone. No <b>Safari</b>, abra esta página, toque em <b>Compartilhar → Adicionar à Tela de Início</b> ` +
+        `e <b>desligue "Abrir como App Web"</b> antes de adicionar.`);
+  else
+    msg(`Para ler o Fire Stick pelo Bluetooth no Safari, ative a extensão <b>beacio</b>: toque em <b>aA → Gerenciar Extensões</b> e ligue o beacio; depois <b>aA → beacio → permitir neste site</b>.<br><br>` +
+        `No Wi-Fi do motorhome: <a href="http://192.168.1.119:8080/app">rede do roteador</a> · <a href="http://192.168.49.1:8080/app">rede reserva do Fire Stick</a>`);
+}
+if (forceWifi || (location.protocol === "http:" && !navigator.bluetooth)) {
   mode = "wifi";
   pollWifi(); setInterval(pollWifi, 3000);
-} else if (navigator.standalone || matchMedia("(display-mode: standalone)").matches) {
-  pill("warn", "sem Bluetooth aqui");
-  msg(`Este ícone abriu como <b>App Web</b>, e aí o iPhone não liga a extensão de Bluetooth (beacio).<br><br>` +
-      `Apague este ícone. No <b>Safari</b>, abra esta página, toque em <b>Compartilhar → Adicionar à Tela de Início</b> ` +
-      `e <b>desligue "Abrir como App Web"</b> antes de adicionar.`);
+} else if (navigator.bluetooth) {
+  startBle();
 } else {
-  pill("warn", "sem Bluetooth aqui");
-  msg(`Para ler o Fire Stick pelo Bluetooth no Safari, ative a extensão <b>beacio</b>: toque em <b>aA → Gerenciar Extensões</b> e ligue o beacio; depois <b>aA → beacio → permitir neste site</b> e recarregue.<br><br>` +
-      `No Wi-Fi do motorhome: <a href="http://192.168.1.119:8080/app">rede do roteador</a> · <a href="http://192.168.49.1:8080/app">rede reserva do Fire Stick</a>`);
+  // o beacio instala o Bluetooth na aba alguns instantes DEPOIS de a pagina abrir
+  // (principalmente quando ela abre na hora pela copia guardada): espera por ele em vez de desistir
+  pill("", "aguardando extensão…");
+  const t = Date.now(); let helped = false;
+  const w = setInterval(() => {
+    if (navigator.bluetooth) { clearInterval(w); startBle(); }
+    else if (!helped && Date.now() - t > 4000) { helped = true; noBluetoothHelp(); }
+  }, 250);
 }
 </script>
 </body>
